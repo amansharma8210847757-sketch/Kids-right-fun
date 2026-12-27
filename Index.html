@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>बच्चों का ड्रॉइंग गेम</title>
+<style>
+  body { margin:0; font-family:sans-serif; background:#fffbe6; text-align:center; overflow:hidden; }
+  .row { display:flex; gap:8px; justify-content:center; align-items:center; padding:6px; flex-wrap:wrap; }
+  button { font-size:20px; padding:10px 16px; border-radius:12px; border:none; background:#4cc9f0; cursor:pointer; }
+  .tab { background:#ffd60a; }
+  .color { width:36px; height:36px; border-radius:50%; border:3px solid #fff; box-shadow:0 0 0 2px #999; display:inline-block; cursor:pointer; }
+  canvas { background:#fff; border:3px solid #999; border-radius:12px; touch-action:none; }
+  #msg { font-size:28px; height:36px; color:#2a9d8f; font-weight:bold; }
+  .star { position:fixed; top:-40px; font-size:36px; pointer-events:none; animation:fall 2s linear forwards; }
+  @keyframes fall { to { transform:translateY(110vh) rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="row">
+  <button class="tab" id="tfree">🎨 ड्रॉइंग</button>
+  <button class="tab" id="tABC">A B C</button>
+  <button class="tab" id="tabc">a b c</button>
+  <button class="tab" id="t123">1 2 3</button>
+  <button class="tab" id="thi">अ आ इ</button>
+</div>
+<div class="row">
+  <button id="prev">⬅</button>
+  <button id="next">➡</button>
+  <button id="clear">मिटाओ सब</button>
+  <button id="eraser">रबड़</button>
+  <button id="save">सेव</button>
+  <input type="range" id="size" min="4" max="40" value="14">
+  <span id="colors"></span>
+</div>
+<div id="msg"></div>
+<canvas id="c"></canvas>
+
+<script>
+const sets = {
+  ABC: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''),
+  abc: 'abcdefghijklmnopqrstuvwxyz'.split(''),
+  n123: '0123456789'.split(''),
+  hi: ['अ','आ','इ','ई','उ','ऊ','ए','ऐ','ओ','औ','क','ख','ग','घ','च','छ','ज','झ','ट','ठ','ड','ढ','त','थ','द','ध','न','प','फ','ब','भ','म','य','र','ल','व','श','स','ह']
+};
+let mode = 'free';          // 'free' या 'trace'
+let list = sets.ABC, idx = 0;
+let color = '#e63946', drawing = false, hasInk = false, done = false, timer = null;
+
+const c = document.getElementById('c');
+const ctx = c.getContext('2d');
+c.width = Math.min(window.innerWidth - 20, 700);
+c.height = Math.max(window.innerHeight - 200, 300);
+
+const mask = document.createElement('canvas');
+const ink = document.createElement('canvas');
+mask.width = ink.width = c.width;
+mask.height = ink.height = c.height;
+const mctx = mask.getContext('2d');
+const ictx = ink.getContext('2d');
+
+function fontStr() { return 'bold ' + Math.min(c.width, c.height) * 0.9 + 'px sans-serif'; }
+
+function newPage() {
+  clearTimeout(timer);
+  done = false; hasInk = false;
+  document.getElementById('msg').textContent = '';
+  ictx.clearRect(0, 0, ink.width, ink.height);
+  mctx.clearRect(0, 0, mask.width, mask.height);
+  if (mode === 'trace') {
+    mctx.fillStyle = '#000';
+    mctx.textAlign = 'center';
+    mctx.textBaseline = 'middle';
+    mctx.font = fontStr();
+    mctx.fillText(list[idx], c.width / 2, c.height / 2);
+  }
+  document.getElementById('prev').style.display = mode === 'trace' ? '' : 'none';
+  document.getElementById('next').style.display = mode === 'trace' ? '' : 'none';
+  document.getElementById('eraser').style.display = mode === 'free' ? '' : 'none';
+  redraw();
+}
+
+function redraw() {
+  ctx.clearRect(0, 0, c.width, c.height);
+  if (mode === 'trace') {
+    ctx.fillStyle = '#ddd';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = fontStr();
+    ctx.fillText(list[idx], c.width / 2, c.height / 2);
+  }
+  ctx.drawImage(ink, 0, 0);
+}
+
+function pos(e) {
+  const r = c.getBoundingClientRect();
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+
+function stroke(g, p) {
+  g.strokeStyle = color;
+  g.lineWidth = document.getElementById('size').value;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  g.lineTo(p.x, p.y);
+  g.stroke();
+}
+
+c.addEventListener('pointerdown', e => {
+  if (done) return;
+  drawing = true;
+  const p = pos(e);
+  ctx.beginPath(); ctx.moveTo(p.x, p.y);
+  ictx.beginPath(); ictx.moveTo(p.x, p.y);
+});
+c.addEventListener('pointermove', e => {
+  if (!drawing) return;
+  const p = pos(e);
+  stroke(ctx, p);
+  stroke(ictx, p);
+  hasInk = true;
+});
+window.addEventListener('pointerup', () => {
+  if (!drawing) return;
+  drawing = false;
+  if (mode === 'trace' && hasInk && !done) check();
+});
+
+function check() {
+  const m = mctx.getImageData(0, 0, mask.width, mask.height).data;
+  const k = ictx.getImageData(0, 0, ink.width, ink.height).data;
+  let maskTotal = 0, covered = 0, inkTotal = 0, outside = 0;
+  for (let i = 3; i < m.length; i += 4) {
+    const inMask = m[i] > 128, inInk = k[i] > 128;
+    if (inMask) maskTotal++;
+    if (inInk) inkTotal++;
+    if (inMask && inInk) covered++;
+    if (!inMask && inInk) outside++;
+  }
+  const coverage = covered / maskTotal;
+  const wrongRatio = outside / Math.max(inkTotal, 1);
+  if (coverage > 0.55 && wrongRatio < 0.5) win();
+}
+
+function win() {
+  done = true;
+  document.getElementById('msg').textContent = '⭐ शाबाश! ⭐';
+  playSound();
+  for (let i = 0; i < 25; i++) {
+    const s = document.createElement('div');
+    s.className = 'star';
+    s.textContent = '⭐';
+    s.style.left = Math.random() * 95 + 'vw';
+    s.style.animationDelay = Math.random() * 0.8 + 's';
+    document.body.appendChild(s);
+    setTimeout(() => s.remove(), 3200);
+  }
+  timer = setTimeout(() => { idx = (idx + 1) % list.length; newPage(); }, 2500);
+}
+
+function playSound() {
+  const A = new (window.AudioContext || window.webkitAudioContext)();
+  [523, 659, 784, 1047].forEach((f, i) => {
+    const o = A.createOscillator(), g = A.createGain();
+    o.type = 'triangle';
+    o.frequency.value = f;
+    o.connect(g); g.connect(A.destination);
+    const t = A.currentTime + i * 0.15;
+    g.gain.setValueAtTime(0.3, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+    o.start(t); o.stop(t + 0.3);
+  });
+}
+
+function setList(n) { mode = 'trace'; list = sets[n]; idx = 0; newPage(); }
+document.getElementById('tfree').onclick = () => { mode = 'free'; newPage(); };
+document.getElementById('tABC').onclick = () => setList('ABC');
+document.getElementById('tabc').onclick = () => setList('abc');
+document.getElementById('t123').onclick = () => setList('n123');
+document.getElementById('thi').onclick = () => setList('hi');
+document.getElementById('next').onclick = () => { idx = (idx + 1) % list.length; newPage(); };
+document.getElementById('prev').onclick = () => { idx = (idx - 1 + list.length) % list.length; newPage(); };
+document.getElementById('clear').onclick = newPage;
+document.getElementById('eraser').onclick = () => color = '#ffffff';
+document.getElementById('save').onclick = () => {
+  const out = document.createElement('canvas');
+  out.width = c.width; out.height = c.height;
+  const o = out.getContext('2d');
+  o.fillStyle = '#fff'; o.fillRect(0, 0, out.width, out.height);
+  o.drawImage(ink, 0, 0);
+  const a = document.createElement('a');
+  a.download = 'meri-drawing.png';
+  a.href = out.toDataURL();
+  a.click();
+};
+
+['#e63946','#f77f00','#ffd60a','#2a9d8f','#4361ee','#9d4edd','#6f4e37','#000000'].forEach(col => {
+  const d = document.createElement('span');
+  d.className = 'color';
+  d.style.background = col;
+  d.onclick = () => color = col;
+  document.getElementById('colors').appendChild(d);
+});
+
+newPage();
+</script>
+</body>
+</html>
